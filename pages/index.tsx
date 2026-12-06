@@ -6,6 +6,7 @@ import { ContinueWithGoogle } from '../components/ContinueWithGoogle'
 import { useAuth } from '../hooks/useAuth'
 import { ACCOUNT_DELETION_PATH } from '../lib/accountDeletionCopy'
 import { googleSignInErrorMessage } from '../lib/googleAuthCopy'
+import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT_MESSAGE } from '../lib/passwordPolicy'
 import type { Generation } from '../shared/schema'
 import { LANGUAGES } from '../mobile/src/lib/generationOptions'
 import {
@@ -451,6 +452,7 @@ export default function Home() {
   const [_usageInfo, setUsageInfo] = useState<{ count: number; limit: number } | null>(null)
   const [showAuthModal, setShowAuthModal] = useState(false)
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login')
+  const authPasswordRef = useRef<HTMLInputElement>(null)
   const [authEmail, setAuthEmail] = useState('')
   const [authPassword, setAuthPassword] = useState('')
   const [authError, setAuthError] = useState('')
@@ -551,6 +553,10 @@ export default function Home() {
   const handleAuthSubmit = async (e: FormEvent) => {
     e.preventDefault()
     setAuthError('')
+    if (authMode === 'register' && authPassword.length < MIN_PASSWORD_LENGTH) {
+      setAuthError(PASSWORD_TOO_SHORT_MESSAGE)
+      return
+    }
     setAuthLoading2(true)
     
     try {
@@ -2733,12 +2739,25 @@ export default function Home() {
                     {t.password}
                   </label>
                   <input
+                    ref={authPasswordRef}
                     type="password"
                     value={authPassword}
-                    onChange={(e) => setAuthPassword(e.target.value)}
+                    onChange={(e) => {
+                      const input = e.currentTarget
+                      setAuthPassword(input.value)
+                      if (
+                        authMode === 'register'
+                        && input.value.length > 0
+                        && input.value.length < MIN_PASSWORD_LENGTH
+                      ) {
+                        input.setCustomValidity(PASSWORD_TOO_SHORT_MESSAGE)
+                      } else {
+                        input.setCustomValidity('')
+                      }
+                    }}
                     placeholder={t.passwordPlaceholder}
                     required
-                    minLength={10}
+                    minLength={authMode === 'register' ? MIN_PASSWORD_LENGTH : undefined}
                     style={{
                       width: '100%',
                       padding: '12px 16px',
@@ -2819,7 +2838,20 @@ export default function Home() {
                 <button
                   type="button"
                   onClick={() => {
-                    setAuthMode(authMode === 'login' ? 'register' : 'login')
+                    const next = authMode === 'login' ? 'register' : 'login'
+                    const input = authPasswordRef.current
+                    if (input) {
+                      if (
+                        next === 'register'
+                        && authPassword.length > 0
+                        && authPassword.length < MIN_PASSWORD_LENGTH
+                      ) {
+                        input.setCustomValidity(PASSWORD_TOO_SHORT_MESSAGE)
+                      } else {
+                        input.setCustomValidity('')
+                      }
+                    }
+                    setAuthMode(next)
                     setAuthError('')
                   }}
                   style={{

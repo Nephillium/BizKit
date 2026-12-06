@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { authSuccessBody, clientRequestsSessionToken, sessionCookie } from './authResponse';
+import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT_MESSAGE } from './passwordPolicy';
 import { generateToken, loginUser, registerUser } from './users';
 
 type LoginFn = typeof loginUser;
@@ -54,8 +55,8 @@ export async function handleRegister(
     return res.status(400).json({ ok: false, error: 'Email and password are required' });
   }
 
-  if (password.length < 10) {
-    return res.status(400).json({ ok: false, error: 'Password must be at least 10 characters' });
+  if (password.length < MIN_PASSWORD_LENGTH) {
+    return res.status(400).json({ ok: false, error: PASSWORD_TOO_SHORT_MESSAGE });
   }
 
   const result = await deps.registerUser(email, password);

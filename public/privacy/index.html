@@ -155,6 +155,13 @@
       line-height: 1.3;
     }
     h2:first-of-type { margin-top: 8px; }
+    h3 {
+      margin: 22px 0 10px;
+      font-size: 16.5px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      line-height: 1.35;
+    }
     p, li { font-size: 15.5px; }
     p { margin: 0 0 14px; }
     ul, ol { margin: 0 0 16px; padding-left: 22px; }
@@ -254,7 +261,7 @@
     <article class="card">
       <div class="eyebrow">PitchCrafter</div>
       <h1>Privacy Policy</h1>
-      <p class="meta">Effective date: 18 November 2026. Last updated: 18 November 2026.</p>
+      <p class="meta">Effective date: 6 December 2026. Last updated: 6 December 2026.</p>
       <p class="lead">This policy explains what information PitchCrafter collects, how we use it, who we share it with, and the choices you have. It covers the PitchCrafter website and the Android app (application id <code>com.glmlabs.pitchcrafter</code>).</p>
 
       <nav class="toc" aria-label="Contents">
@@ -298,7 +305,7 @@
         <li><strong>Session information.</strong> When you sign in on the website, we set a session cookie. When you sign in on the Android app, a session token is stored on your device.</li>
         <li><strong>Language preference on Android.</strong> The Android app stores your chosen interface language (English or Turkish) on the device only.</li>
       </ul>
-      <p>The Android app’s only requested system permission is internet access. The current app does not collect location, contacts, photos, microphone audio, or advertising identifiers. Advertising-id collection is turned off in this Android build. Firebase Analytics, which stays off until you agree, is described in the Analytics section below.</p>
+      <p>The Android app’s only requested system permission is internet access. The current app does not collect location, contacts, photos, microphone audio, or advertising identifiers. Advertising-id collection is turned off in this Android build. The current Android app ships no analytics SDK and collects no analytics.</p>
       <p>There is a field in our database for whether an email address has been verified, but the product does not currently send verification or other emails. We do not have an email-delivery provider configured in the product today.</p>
 
       <h2 id="use">How we use it</h2>
@@ -320,7 +327,7 @@
 
       <h2 id="cookies">Cookies and device storage</h2>
       <p>The website sets an httpOnly cookie named <code>bizkit_token</code> when you sign in or register. It holds a session token, lasts 7 days, is set with SameSite=Lax, and is marked Secure in production. Signing out clears that cookie. The website does not use advertising or analytics cookies today.</p>
-      <p>The Android app stores the session token in the device’s secure store and sends it as a bearer token on later requests. Signing out removes that token from the device. The app also stores your language choice on the device, and, on Android, your analytics consent choice (<code>granted</code> or <code>denied</code>). An unset choice is treated as denied.</p>
+      <p>The Android app stores the session token in the device’s secure store and sends it as a bearer token on later requests. Signing out removes that token from the device. The app also stores your language choice on the device. The current app does not store an analytics consent choice, because it does not include an analytics SDK.</p>
       <p>The PitchCrafter website loads fonts from Google Fonts. That request may share your IP address and browser details with Google when you visit the site.</p>
 
       <h2 id="sharing">Who we share information with</h2>
@@ -328,7 +335,7 @@
       <ul>
         <li><strong>Our AI provider, OpenAI,</strong> which receives the prompt built from your inputs in order to generate a draft.</li>
         <li><strong>Stripe,</strong> when a payment is made on the PitchCrafter website, which receives your email address, an internal account identifier, and payment information you provide to Stripe.</li>
-        <li><strong>Google,</strong> if you choose to sign in with Google, which shares your name and email address with us as described above; for the font files loaded by the website; and, on Android, for Firebase Analytics after you agree to the in-app consent prompt, as described in the Analytics section below.</li>
+        <li><strong>Google,</strong> if you choose to sign in with Google, which shares your name and email address with us as described above; and for the font files loaded by the website. The current Android app does not send analytics to Google. If a future version enables analytics, that sharing is described in the Analytics section below.</li>
         <li><strong>Our hosting and database providers.</strong> The PitchCrafter app is served at <a href="https://pitchcrafter.glmlabs.io">https://pitchcrafter.glmlabs.io</a> on Vercel. App server code runs in Vercel’s US East region (Washington, D.C.). Requests are processed on servers in the United States, so personal data is transferred to the US. User account data is stored in a Neon Postgres database in Frankfurt, Germany (EU). Data at rest is stored in the EU. That database holds accounts, history, credit records, and the hashed anonymous-use records.</li>
       </ul>
       <p>We may also disclose information if we are required to do so by law, or to protect the rights, safety, or security of GLM Labs, our users, or others.</p>
@@ -346,9 +353,10 @@
       <p>Depending on where you live, you may also have the right to object to or restrict certain processing, or to ask for a copy of your information. Those rights are described in general terms in the section on privacy laws below.</p>
 
       <h2 id="analytics">Analytics</h2>
-      <p>The Android app includes Firebase Analytics (provided by Google). It is off until you agree in the in-app consent prompt. The default is denied, and a build that is not configured with Firebase does not collect analytics. The website does not include an analytics or advertising SDK, and the Android app does not ship an ads SDK or a crash reporter.</p>
-      <p>After you consent, the app logs sign-up and purchase events. Firebase may also send its own automatic session events (such as session start) while collection is on. The app does not log screen views, and it does not log the text of your prompts or drafts. Advertising-id collection is turned off in this build, so the Android advertising ID is not collected. A purchase event is only sent if a purchase happens in the Android app; purchases are not offered in the Android app in this version, so that event is not sent today.</p>
-      <p>You can withdraw consent later in Settings on the profile screen, or decline the prompt when it first appears. You can also reset or delete your advertising ID in Android settings (Settings &gt; Google/Privacy &gt; Ads).</p>
+      <p>The current Android app ships no analytics SDK and collects no analytics. The website does not include an analytics or advertising SDK, and the Android app does not ship an ads SDK or a crash reporter. The app does not log screen views, sign-ups, purchases, or the text of your prompts or drafts. Advertising-id collection is turned off in this build, so the Android advertising ID is not collected. You can reset or delete your advertising ID in Android settings (Settings &gt; Google/Privacy &gt; Ads).</p>
+      <h3>If analytics is enabled in a future version</h3>
+      <p>A future version may include Firebase Analytics (provided by Google). It would stay off until you agree in an in-app consent prompt. The default would be denied, and a build that is not configured with Firebase would not collect analytics. That version would store your analytics consent choice (<code>granted</code> or <code>denied</code>) on the device. An unset choice would be treated as denied. You could withdraw consent later in Settings on the profile screen, or decline the prompt when it first appears.</p>
+      <p>After you consent, that version would log sign-up and purchase events, and Google would receive those events. Firebase may also send its own automatic session events (such as session start) while collection is on. It would not log screen views, and it would not log the text of your prompts or drafts. Advertising-id collection would stay off. A purchase event would only be sent if a purchase happens in the Android app. Purchases are not offered in the Android app in this version, so that event is not sent today.</p>
 
       <h2 id="children">Children</h2>
       <p>PitchCrafter is not directed at children under 13, and we do not knowingly collect personal information from children under 13. If you believe a child under 13 has created an account or otherwise given us personal information, please email <a href="mailto:admin@glmlabs.io">admin@glmlabs.io</a> and we will take steps to delete it.</p>

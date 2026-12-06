@@ -120,6 +120,15 @@ function assertPrivacyLinks() {
 assert.match(policyHtml, /Privacy/);
 assert.match(policyHtml, /Google shares your name and email address with us/);
 assert.match(policyHtml, /The Android app receives your name and email address from Google\./);
+assert.match(policyHtml, /The current Android app ships no analytics SDK and collects no analytics/);
+assert.match(policyHtml, /If analytics is enabled in a future version/);
+assert.doesNotMatch(policyHtml, /The Android app includes Firebase Analytics/);
+
+const androidDocs = readFileSync('docs/ANDROID.md', 'utf8');
+assert.match(androidDocs, /ships no analytics SDK and collects no analytics/);
+assert.match(androidDocs, /If analytics is enabled in a future version/);
+assert.match(androidDocs, /google-services\.json/);
+assert.match(androidDocs, /automatic session events/);
 assertPrivacyLinks();
 
 const port = await reservePort();
