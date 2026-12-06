@@ -59,9 +59,8 @@ Copy `.env.example` to `.env`. Never commit `.env`.
 | `TRUST_PROXY` | Leave empty. | `1` only behind exactly one trusted proxy. |
 | `QUOTA_IP_SALT` | Optional. | Set a dedicated random value. |
 | `CRON_SECRET` | Optional. The retention route stays closed. | Required for the daily retention cron. A long random value, for example `openssl rand -hex 32`. |
+| `ADMIN_SECRET` | Leave empty. `POST /api/admin/grant-credits` stays closed. | A new random value (`openssl rand -hex 32`), sent in the `x-admin-secret` header. Do not reuse a value from git history. |
 | `RETENTION_DRY_RUN` | Optional. `1` counts rows and deletes nothing. | Same. Leave unset so the cron deletes. |
-
-`ADMIN_SECRET` is unused. Do not set it, and do not reuse an older value from git history.
 
 ### AI
 
@@ -77,7 +76,42 @@ Checkout and webhooks use `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`, and `ST
 
 `npm run db:init` (also `npm run db:push`) applies the schema. `npm run db:seed` upserts the demo user. `npm run db:setup` runs both.
 
-`POST /api/init-db` applies the same schema. In production it requires `Authorization: Bearer <DB_INIT_TOKEN>`. That request creates `users`, `credit_transactions`, `anonymous_generations`, `generations`, and `waitlist_signups`, and adds `users.last_sign_in_at` when it is missing. If `SUPER_USER_EMAIL` and `SUPER_USER_PASSWORD` are set, it creates the admin on first run only.
+`POST /api/init-db` applies the same schema. In production it requires `Authorization: Bearer <DB_INIT_TOKEN>`. That request creates `users`, `credit_transactions`, `credit_grants`, `anonymous_generations`, `generations`, and `waitlist_signups`, and adds `users.last_sign_in_at` when it is missing. If `SUPER_USER_EMAIL` and `SUPER_USER_PASSWORD` are set, it creates the admin on first run only.
+
+### Tester credits
+
+Signed-in generation spends `users.credits`. `POST /api/generate` checks that balance before it calls the model. A signed-in non-admin with 0 credits gets HTTP 403 `no_credits`. A successful generation then subtracts 1 and writes a `credit_transactions` row with reason `generation`. Admins are not charged. Anonymous visitors keep a separate one-generation limit. A grant does not change that limit.
+
+`POST /api/admin/grant-credits` and `scripts/grant-credits.mjs` add credits on an account that already exists. They do not create users. Put the Google Play reviewer address in the list after that account is registered. Each grant is a row in `credit_grants` with a unique `(user_id, grant_key)`. The insert is `ON CONFLICT DO NOTHING`, and `users.credits` increases only when that insert creates a row, inside the same transaction. The same `grantKey` again, for example `tester-100-2026-12`, leaves the balance unchanged.
+
+`amount` defaults to 100 and must be an integer from 1 to 1000. One call accepts at most 200 emails. Each address comes back as `granted`, `already_granted`, or `user_not_found`.
+
+The route reads `ADMIN_SECRET` and the `x-admin-secret` header, hashes both, and compares the digests with `timingSafeEqual`. A missing secret is 401. A wrong secret is 403. The value is not written to logs. Leave `ADMIN_SECRET` empty to keep the route closed. Apply the schema first (`POST /api/init-db` or `npm run db:init`) so `credit_grants` exists.
+
+The script reads `DATABASE_URL` from the environment and does not print it. When `DATABASE_URL` is unset, a local `.env` supplies it. Dry-run is the default and leaves every balance unchanged. `--apply` is the write. The script inserts a grant row and increases `users.credits` for that user id.
+
+```sh
+node --import tsx scripts/grant-credits.mjs \
+  --grant-key tester-100-2026-12 \
+  --file testers.txt
+
+node --import tsx scripts/grant-credits.mjs \
+  --apply \
+  --amount 100 \
+  --grant-key tester-100-2026-12 \
+  reviewer@example.com tester@example.com
+```
+
+`testers.txt` is one email per line. Blank lines and lines that start with `#` are skipped.
+
+```sh
+curl -sS -X POST "https://<your-host>/api/admin/grant-credits" \
+  -H "Content-Type: application/json" \
+  -H "x-admin-secret: $ADMIN_SECRET" \
+  -d '{"emails":["reviewer@example.com","tester@example.com"],"amount":100,"grantKey":"tester-100-2026-12"}'
+```
+
+Use placeholder addresses like these in docs and tickets. After a grant, the next signed-in generations spend that balance one credit at a time until it is back to 0.
 
 ### Authentication
 
@@ -118,7 +152,7 @@ The job is idempotent. It deletes in batches of 100, at most 25 batches per call
 Rules, measured from the time the job runs:
 
 - Waitlist: a `waitlist_signups` row 12 months old or older is deleted when that email has no account that this run will keep. PitchCrafter does not collect waitlist sign-ups yet. The schema creates the table so a future form can insert `email` and `created_at`. The match is case-insensitive and ignores surrounding spaces. An email that already belongs to an account younger than 24 months is kept.
-- Accounts: a user whose `last_sign_in_at` is 24 months old or older is deleted with their generations and credit transactions. That is the same deletion as Settings → delete account (`lib/accountDeletion.ts`). There was no sign-in timestamp before this change. The migration sets `last_sign_in_at` to the migration time for existing rows, because earlier sign-ins were not stored. Treating `created_at` as the last sign-in would delete accounts that people still use.
+- Accounts: a user whose `last_sign_in_at` is 24 months old or older is deleted with their generations, credit transactions, and credit grants. That is the same deletion as Settings → delete account (`lib/accountDeletion.ts`). There was no sign-in timestamp before this change. The migration sets `last_sign_in_at` to the migration time for existing rows, because earlier sign-ins were not stored. Treating `created_at` as the last sign-in would delete accounts that people still use.
 
 `recordSignIn` in `lib/signInTracking.ts` writes the timestamp. Email/password login and registration call it. Continue with Google should call `recordSignIn(userId)` after the user row exists and before it issues a session. A new row also defaults the column to `NOW()` if the insert omits it. Skip the call when Google signs in an existing account, and the old timestamp stays in place.
 
@@ -172,6 +206,7 @@ Production (`NODE_ENV=production`) needs these environment variables:
 - `DB_INIT_TOKEN` — bearer token required by `POST /api/init-db`.
 - `QUOTA_IP_SALT` — dedicated random value for the anonymous free-tier hash.
 - `CRON_SECRET` — bearer token for the daily retention cron. Leave it unset to keep that route closed.
+- `ADMIN_SECRET` — `x-admin-secret` for tester credit grants. Leave it unset to keep `POST /api/admin/grant-credits` closed. Do not reuse a value from git history.
 - `HUGGINGFACE_API_KEY` or `LMSTUDIO_API_URL` — live generation when `AI_PROVIDER` is unset. A complete `AI_PROVIDER=openai-compatible` setting (`AI_MODEL`, `AI_BASE_URL`, `AI_API_KEY`) is the other way to configure a brand. If none of these are set and `DEMO_MODE` is not `1`, `POST /api/generate` returns 503 and does not deduct credits.
 
 Live purchases also need `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`, and `STRIPE_WEBHOOK_SECRET`. Set `TRUST_PROXY=1` only after the hop check above confirms Vercel is the single trusted proxy. Optional first-run admin: `SUPER_USER_EMAIL` and `SUPER_USER_PASSWORD`, then remove the password after init.
@@ -202,7 +237,7 @@ The compose file is only the local database. It is not the application server.
 
 ## Code layout
 
-`pages/` and `lib/` are the web app. Auth is `pages/api/auth/`. Generation is `pages/api/generate.ts`. History is `pages/api/generations`. Both history routes use `getSessionFromRequest`, so they accept the httpOnly cookie or `Authorization: Bearer`. `GET /api/generations` accepts `q` and `tool`, ignores any caller-supplied user id, and returns only the signed-in user's rows. `DELETE /api/generations/:id` deletes only when `user_id` matches that account. Stripe is `pages/api/stripe/`. `GET /api/cron/retention` runs data retention and requires `CRON_SECRET`. `GET /api/config` reports demo mode, the provider, and whether Stripe checkout is enabled. It returns the demo login only when `NODE_ENV` is not production.
+`pages/` and `lib/` are the web app. Auth is `pages/api/auth/`. Generation is `pages/api/generate.ts`. History is `pages/api/generations`. Both history routes use `getSessionFromRequest`, so they accept the httpOnly cookie or `Authorization: Bearer`. `GET /api/generations` accepts `q` and `tool`, ignores any caller-supplied user id, and returns only the signed-in user's rows. `DELETE /api/generations/:id` deletes only when `user_id` matches that account. Stripe is `pages/api/stripe/`. `GET /api/cron/retention` runs data retention and requires `CRON_SECRET`. `POST /api/admin/grant-credits` adds tester credits and requires `ADMIN_SECRET`. `GET /api/config` reports demo mode, the provider, and whether Stripe checkout is enabled. It returns the demo login only when `NODE_ENV` is not production.
 
 ## Tests
 
@@ -231,6 +266,7 @@ If `DATABASE_URL` is unset, `npm run test:api` uses `postgres://pitchcrafter:pit
 - In production, with `OPENAI_API_KEY`, `HUGGINGFACE_API_KEY`, and `LMSTUDIO_API_URL` unset and `DEMO_MODE` unset, `POST /api/generate` returns 503 `ai_not_configured` and does not change credits, usage, history, or the anonymous quota. `DEMO_MODE=1` returns labelled sample output and then deducts one credit.
 - Register, login, and logout against Postgres. Web clients get the httpOnly cookie and no `token` field, even if the JSON body asks for one. `X-PitchCrafter-Client: mobile` or `X-BizKit-Client: mobile` also returns `token`. `GET /api/auth/me`, `/api/generations`, and `POST /api/stripe/create-checkout` reject missing or invalid credentials and accept either the cookie or `Authorization: Bearer`.
 - History list and delete stay on the signed-in user for both the cookie and `Authorization: Bearer`. `q` and `tool` only narrow that user's rows. Deleting another user's id returns 404 and leaves the row in place.
-- Retention deletes a waitlist row at 12 months only when that email has no account this run keeps, and deletes an account at 24 months without a newer sign-in, including its generations and credit transactions. One second younger than either cutoff is kept. A second run deletes nothing further. Dry-run and a missing `CRON_SECRET` delete nothing. Login, Google sign-in, and `recordSignIn` refresh `last_sign_in_at`.
+- Retention deletes a waitlist row at 12 months only when that email has no account this run keeps, and deletes an account at 24 months without a newer sign-in, including its generations, credit transactions, and credit grants. One second younger than either cutoff is kept. A second run deletes nothing further. Dry-run and a missing `CRON_SECRET` delete nothing. Login, Google sign-in, and `recordSignIn` refresh `last_sign_in_at`.
+- `POST /api/admin/grant-credits` returns 401 when `ADMIN_SECRET` or the `x-admin-secret` header is missing, and 403 when the header does not match. A grant adds credits once for that email and grant key. The same key returns `already_granted` and leaves the balance unchanged. An unknown email is `user_not_found`. A later generation spends one of the granted credits. The script's default dry-run leaves the balance unchanged. `--apply` writes, and a second `--apply` with the same key does not add credits again.
 
 These checks do not certify the whole app. Confirm database migrations and live provider keys in a controlled environment before a public launch.

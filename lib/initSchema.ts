@@ -57,6 +57,19 @@ export async function initSchema(): Promise<void> {
       'CREATE INDEX IF NOT EXISTS idx_credit_transactions_user_id ON credit_transactions(user_id)'
     );
 
+    // One row per (user, grant key). A repeat of the same key inserts nothing
+    // and does not add credits. See lib/creditGrants.ts.
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS credit_grants (
+        id SERIAL PRIMARY KEY,
+        user_id VARCHAR NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        grant_key TEXT NOT NULL,
+        amount INTEGER NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (user_id, grant_key)
+      )
+    `);
+
     await client.query(`
       ALTER TABLE users
       ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE

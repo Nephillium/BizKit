@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { randomBytes, randomInt } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import type { NextApiRequest } from 'next';
 import { signInWithGoogleProfile } from '../../lib/googleAccount';
@@ -24,6 +28,8 @@ import generationsHandler from '../../pages/api/generations/index';
 import checkoutHandler from '../../pages/api/stripe/create-checkout';
 import deleteAccountHandler from '../../pages/api/account/delete';
 import { cookieHeaderFromSetCookie, invoke } from './invoke';
+import { adminSecretStatus } from '../../lib/adminAuth';
+import grantCreditsHandler from '../../pages/api/admin/grant-credits';
 
 const coldEmail = {
   tool: 'cold_email',
@@ -49,6 +55,7 @@ const ENV_KEYS = [
   'TRUST_PROXY',
   'STRIPE_SECRET_KEY',
   'STRIPE_WEBHOOK_SECRET',
+  'ADMIN_SECRET',
 ] as const;
 
 function setEnv(name: string, value: string | undefined) {
@@ -759,6 +766,11 @@ describe('POST /api/account/delete', () => {
         [userId],
       );
       await query(
+        `INSERT INTO credit_grants (user_id, grant_key, amount)
+         VALUES ($1, 'delete-account-grant', 100)`,
+        [userId],
+      );
+      await query(
         `INSERT INTO google_accounts (google_sub, user_id, email, name)
          VALUES ($1, $2, $3, 'Delete Me')`,
         [`google-sub-${userId}`, userId, email.toLowerCase()],
@@ -819,6 +831,10 @@ describe('POST /api/account/delete', () => {
       assert.equal((await query('SELECT id FROM generations WHERE user_id = $1', [userId])).length, 0);
       assert.equal(
         (await query('SELECT id FROM credit_transactions WHERE user_id = $1', [userId])).length,
+        0,
+      );
+      assert.equal(
+        (await query('SELECT id FROM credit_grants WHERE user_id = $1', [userId])).length,
         0,
       );
 
@@ -1169,6 +1185,386 @@ describe('Google mobile code exchange', () => {
       setEnv('GOOGLE_CLIENT_ID', previousClient);
       setEnv('GOOGLE_CLIENT_SECRET', previousSecret);
       setEnv('APP_BASE_URL', previousBase);
+      await deleteUser(email);
+      env.restore();
+    }
+  });
+});
+
+function runGrantScript(args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      process.execPath,
+      ['--import', 'tsx', 'scripts/grant-credits.mjs', ...args],
+      { env: process.env, cwd: process.cwd() },
+    );
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr.on('data', (chunk: string) => {
+      stderr += chunk;
+    });
+    child.on('error', reject);
+    child.on('close', (code) => resolve({ code, stdout, stderr }));
+  });
+}
+
+function assertLocalDatabaseOutput(text: string) {
+  const databaseUrl = process.env.DATABASE_URL || '';
+  const url = new URL(databaseUrl);
+  assert.ok(['localhost', '127.0.0.1', '::1'].includes(url.hostname));
+  assert.equal(text.includes(databaseUrl), false);
+  assert.equal(text.toLowerCase().includes('postgres://'), false);
+  assert.equal(text.toLowerCase().includes('postgresql://'), false);
+  if (url.password) assert.equal(text.includes(decodeURIComponent(url.password)), false);
+}
+
+describe('POST /api/admin/grant-credits', () => {
+  test('rejects a missing or wrong admin secret and invalid input', async () => {
+    const env = snapshotEnv();
+    const secret = randomBytes(32).toString('hex');
+    const grantKey = `reject-${randomBytes(4).toString('hex')}`;
+    const lines: string[] = [];
+    const originalError = console.error;
+    console.error = (...args: unknown[]) => {
+      lines.push(args.map((part) => String(part)).join(' '));
+    };
+    try {
+      assert.equal(adminSecretStatus(undefined, undefined), 'unauthorized');
+      assert.equal(adminSecretStatus(secret, ''), 'unauthorized');
+      assert.equal(adminSecretStatus('', secret), 'unauthorized');
+      assert.equal(adminSecretStatus('x', secret), 'forbidden');
+      assert.equal(adminSecretStatus(`${secret}extra`, secret), 'forbidden');
+      assert.equal(adminSecretStatus([secret, secret], secret), 'forbidden');
+      assert.equal(adminSecretStatus(secret, secret), 'ok');
+
+      const authSource = readFileSync('lib/adminAuth.ts', 'utf8');
+      assert.match(authSource, /timingSafeEqual/);
+      assert.doesNotMatch(authSource, /console\.(log|info|debug|error|warn)/);
+      const grantSource = [
+        readFileSync('lib/creditGrants.ts', 'utf8'),
+        readFileSync('scripts/grant-credits.mjs', 'utf8'),
+        readFileSync('pages/api/admin/grant-credits.ts', 'utf8'),
+      ].join('\n');
+      assert.doesNotMatch(grantSource, /\b(DELETE|DROP|TRUNCATE)\b/i);
+      const updates = grantSource.match(/UPDATE\s+\w+\s+SET\b[^;]*/gi) ?? [];
+      assert.equal(updates.length, 1);
+      for (const statement of updates) {
+        assert.match(statement, /\bWHERE\s+id\s*=\s*\$2/i);
+      }
+
+      setEnv('ADMIN_SECRET', undefined);
+      const closed = await invoke(grantCreditsHandler, {
+        method: 'POST',
+        headers: { 'x-admin-secret': secret },
+        body: { emails: ['reviewer@example.com'], grantKey },
+      });
+      assert.equal(closed.status, 401);
+      assert.equal(closed.body.error, 'unauthorized');
+
+      setEnv('ADMIN_SECRET', secret);
+      const missing = await invoke(grantCreditsHandler, {
+        method: 'POST',
+        body: { emails: ['reviewer@example.com'], grantKey },
+      });
+      assert.equal(missing.status, 401);
+      const empty = await invoke(grantCreditsHandler, {
+        method: 'POST',
+        headers: { 'x-admin-secret': '' },
+        body: { emails: ['reviewer@example.com'], grantKey },
+      });
+      assert.equal(empty.status, 401);
+      const wrong = await invoke(grantCreditsHandler, {
+        method: 'POST',
+        headers: { 'x-admin-secret': 'x' },
+        body: { emails: ['reviewer@example.com'], grantKey },
+      });
+      assert.equal(wrong.status, 403);
+      assert.equal(wrong.body.error, 'forbidden');
+      const longer = await invoke(grantCreditsHandler, {
+        method: 'POST',
+        headers: { 'x-admin-secret': `${secret}extra` },
+        body: { emails: ['reviewer@example.com'], grantKey },
+      });
+      assert.equal(longer.status, 403);
+      const duplicated = await invoke(grantCreditsHandler, {
+        method: 'POST',
+        headers: { 'x-admin-secret': [secret, secret] },
+        body: { emails: ['reviewer@example.com'], grantKey },
+      });
+      assert.equal(duplicated.status, 403);
+
+      const wrongMethod = await invoke(grantCreditsHandler, {
+        method: 'GET',
+        headers: { 'X-Admin-Secret': secret },
+      });
+      assert.equal(wrongMethod.status, 405);
+
+      const tooMany = await invoke(grantCreditsHandler, {
+        method: 'POST',
+        headers: { 'x-admin-secret': secret },
+        body: {
+          emails: Array.from({ length: 201 }, (_, index) => `person${index}@example.com`),
+          amount: 100,
+          grantKey,
+        },
+      });
+      assert.equal(tooMany.status, 400);
+      assert.equal(tooMany.body.error, 'invalid_request');
+      const tooHigh = await invoke(grantCreditsHandler, {
+        method: 'POST',
+        headers: { 'x-admin-secret': secret },
+        body: { emails: ['reviewer@example.com'], amount: 1001, grantKey },
+      });
+      assert.equal(tooHigh.status, 400);
+
+      const bodies = [closed, missing, empty, wrong, longer, duplicated, wrongMethod, tooMany, tooHigh]
+        .map((result) => JSON.stringify(result.body))
+        .join('\n');
+      assert.equal(bodies.includes(secret), false);
+      assert.equal(lines.join('\n').includes(secret), false);
+      assert.equal(
+        (await query('SELECT id FROM credit_grants WHERE grant_key = $1', [grantKey])).length,
+        0,
+      );
+    } finally {
+      console.error = originalError;
+      env.restore();
+    }
+  });
+
+  test('grants once, reports an unknown email, and a repeat does not add credits', async () => {
+    const env = snapshotEnv();
+    const secret = randomBytes(32).toString('hex');
+    const email = `Grant-${randomBytes(4).toString('hex')}@Example.com`;
+    const unknown = `missing-${randomBytes(4).toString('hex')}@example.com`;
+    const password = 'grant-test-password';
+    const grantKey = `tester-100-${randomBytes(4).toString('hex')}`;
+    try {
+      setEnv('NODE_ENV', 'production');
+      setEnv('ADMIN_SECRET', secret);
+      const registered = await invoke(registerHandler, {
+        method: 'POST',
+        body: { email, password },
+      });
+      assert.equal(registered.status, 200);
+      const userId = registered.body.user.id as string;
+      const storedEmail = String(registered.body.user.email);
+      assert.equal(storedEmail, email.toLowerCase());
+      const before = await query<{ credits: number }>(
+        'SELECT credits FROM users WHERE id = $1',
+        [userId],
+      );
+      assert.equal(before[0]?.credits, 0);
+
+      const first = await invoke(grantCreditsHandler, {
+        method: 'POST',
+        headers: { 'X-Admin-Secret': secret },
+        body: { emails: [email, email, unknown], grantKey },
+      });
+      assert.equal(first.status, 200);
+      assert.equal(first.body.ok, true);
+      assert.equal(first.body.amount, 100);
+      assert.equal(first.body.grantKey, grantKey);
+      assert.deepEqual(
+        first.body.results.map((row: { status: string }) => row.status),
+        ['granted', 'already_granted', 'user_not_found'],
+      );
+      assert.equal(first.body.results[0].email, storedEmail);
+      assert.equal(first.body.results[0].credits, 100);
+      assert.equal(first.body.results[1].credits, 100);
+      assert.equal(first.body.results[2].email, unknown);
+      assert.equal(Object.hasOwn(first.body.results[2], 'credits'), false);
+      assert.equal(JSON.stringify(first.body).includes(secret), false);
+
+      const second = await invoke(grantCreditsHandler, {
+        method: 'POST',
+        headers: { 'x-admin-secret': secret },
+        body: { emails: [storedEmail, unknown], amount: 100, grantKey },
+      });
+      assert.equal(second.status, 200);
+      assert.deepEqual(
+        second.body.results.map((row: { status: string }) => row.status),
+        ['already_granted', 'user_not_found'],
+      );
+
+      const balance = await query<{ credits: number }>(
+        'SELECT credits FROM users WHERE id = $1',
+        [userId],
+      );
+      assert.equal(balance[0]?.credits, 100);
+      const grants = await query<{ amount: number; grant_key: string }>(
+        'SELECT amount, grant_key FROM credit_grants WHERE user_id = $1',
+        [userId],
+      );
+      assert.equal(grants.length, 1);
+      assert.equal(grants[0]?.amount, 100);
+      assert.equal(grants[0]?.grant_key, grantKey);
+      const transactions = await query<{ amount: number; reason: string }>(
+        'SELECT amount, reason FROM credit_transactions WHERE user_id = $1',
+        [userId],
+      );
+      assert.equal(transactions.length, 1);
+      assert.equal(transactions[0]?.amount, 100);
+      assert.equal(transactions[0]?.reason, `admin-grant:${grantKey}`);
+      assert.equal(
+        (await query('SELECT id FROM users WHERE email = $1', [unknown])).length,
+        0,
+      );
+    } finally {
+      await deleteUser(email);
+      env.restore();
+    }
+  });
+
+  test('a granted balance is spent by generation, after a zero balance was blocked', async () => {
+    const env = snapshotEnv();
+    const secret = randomBytes(32).toString('hex');
+    const email = `spend-${randomBytes(4).toString('hex')}@example.com`;
+    const password = 'spend-test-password';
+    const grantKey = `tester-spend-${randomBytes(4).toString('hex')}`;
+    try {
+      setEnv('NODE_ENV', 'production');
+      setEnv('DEMO_MODE', '1');
+      setEnv('HUGGINGFACE_API_KEY', undefined);
+      setEnv('LMSTUDIO_API_URL', undefined);
+      setEnv('OPENAI_API_KEY', undefined);
+      setEnv('AI_PROVIDER', undefined);
+      setEnv('ADMIN_SECRET', secret);
+
+      const registered = await invoke(registerHandler, {
+        method: 'POST',
+        body: { email, password },
+      });
+      assert.equal(registered.status, 200);
+      const userId = registered.body.user.id as string;
+      const cookie = cookieHeaderFromSetCookie(registered.headers['set-cookie']);
+      const blocked = await invoke(generateHandler, {
+        method: 'POST',
+        body: coldEmail,
+        headers: { cookie },
+      });
+      assert.equal(blocked.status, 403);
+      assert.equal(blocked.body.error, 'no_credits');
+      const untouched = await query<{ credits: number; usage_count: number }>(
+        'SELECT credits, usage_count FROM users WHERE id = $1',
+        [userId],
+      );
+      assert.equal(untouched[0]?.credits, 0);
+      assert.equal(untouched[0]?.usage_count, 0);
+
+      const granted = await invoke(grantCreditsHandler, {
+        method: 'POST',
+        headers: { 'x-admin-secret': secret },
+        body: { emails: [email], amount: 100, grantKey },
+      });
+      assert.equal(granted.status, 200);
+      assert.equal(granted.body.results[0].status, 'granted');
+      assert.equal(granted.body.results[0].credits, 100);
+
+      const generated = await invoke(generateHandler, {
+        method: 'POST',
+        body: coldEmail,
+        headers: { cookie },
+      });
+      assert.equal(generated.status, 200);
+      assert.equal(generated.body.ok, true);
+      const spent = await query<{ credits: number; usage_count: number }>(
+        'SELECT credits, usage_count FROM users WHERE id = $1',
+        [userId],
+      );
+      assert.equal(spent[0]?.credits, 99);
+      assert.equal(spent[0]?.usage_count, 1);
+      const transactions = await query<{ amount: number; reason: string }>(
+        'SELECT amount, reason FROM credit_transactions WHERE user_id = $1 ORDER BY id',
+        [userId],
+      );
+      assert.deepEqual(
+        transactions.map((row) => ({ amount: row.amount, reason: row.reason })),
+        [
+          { amount: 100, reason: `admin-grant:${grantKey}` },
+          { amount: -1, reason: 'generation' },
+        ],
+      );
+    } finally {
+      await deleteUser(email);
+      env.restore();
+    }
+  });
+
+  test('the grant script dry-run is the default and apply is idempotent', async () => {
+    const env = snapshotEnv();
+    const email = `script-${randomBytes(4).toString('hex')}@example.com`;
+    const unknown = `script-missing-${randomBytes(4).toString('hex')}@example.com`;
+    const password = 'script-test-password';
+    const grantKey = `tester-script-${randomBytes(4).toString('hex')}`;
+    const directory = mkdtempSync(join(tmpdir(), 'pitchcrafter-grants-'));
+    const file = join(directory, 'testers.txt');
+    try {
+      assertLocalDatabaseOutput('');
+      setEnv('NODE_ENV', 'production');
+      const registered = await invoke(registerHandler, {
+        method: 'POST',
+        body: { email, password },
+      });
+      assert.equal(registered.status, 200);
+      const userId = registered.body.user.id as string;
+      writeFileSync(file, `# testers\n\n${email}\n${unknown}\n`, 'utf8');
+
+      const dryRun = await runGrantScript(['--grant-key', grantKey, '--file', file]);
+      assert.equal(dryRun.code, 0, dryRun.stderr);
+      assert.match(dryRun.stdout, /mode: dry-run/);
+      assert.match(dryRun.stdout, new RegExp(`${email}\\twould_grant\\tcredits=0\\tnext=100`));
+      assert.match(dryRun.stdout, new RegExp(`${unknown}\\tuser_not_found`));
+      assertLocalDatabaseOutput(dryRun.stdout + dryRun.stderr);
+      const afterDryRun = await query<{ credits: number }>(
+        'SELECT credits FROM users WHERE id = $1',
+        [userId],
+      );
+      assert.equal(afterDryRun[0]?.credits, 0);
+      assert.equal(
+        (await query('SELECT id FROM credit_grants WHERE user_id = $1', [userId])).length,
+        0,
+      );
+
+      const applied = await runGrantScript([
+        '--apply',
+        '--amount',
+        '100',
+        '--grant-key',
+        grantKey,
+        email,
+        unknown,
+      ]);
+      assert.equal(applied.code, 0, applied.stderr);
+      assert.match(applied.stdout, /mode: apply/);
+      assert.match(applied.stdout, new RegExp(`${email}\\tgranted\\tcredits=100`));
+      assert.match(applied.stdout, new RegExp(`${unknown}\\tuser_not_found`));
+      assertLocalDatabaseOutput(applied.stdout + applied.stderr);
+      const afterApply = await query<{ credits: number }>(
+        'SELECT credits FROM users WHERE id = $1',
+        [userId],
+      );
+      assert.equal(afterApply[0]?.credits, 100);
+
+      const repeat = await runGrantScript(['--apply', '--grant-key', grantKey, email]);
+      assert.equal(repeat.code, 0, repeat.stderr);
+      assert.match(repeat.stdout, new RegExp(`${email}\\talready_granted\\tcredits=100`));
+      const afterRepeat = await query<{ credits: number }>(
+        'SELECT credits FROM users WHERE id = $1',
+        [userId],
+      );
+      assert.equal(afterRepeat[0]?.credits, 100);
+      assert.equal(
+        (await query('SELECT id FROM credit_grants WHERE user_id = $1', [userId])).length,
+        1,
+      );
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
       await deleteUser(email);
       env.restore();
     }
