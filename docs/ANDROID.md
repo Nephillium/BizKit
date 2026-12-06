@@ -47,9 +47,7 @@ Do not enable EAS `autoIncrement` while version code is committed in git. Commit
 
 ## Data safety
 
-Use this when filling in the Play Data safety form. The Android app does not ship an ads SDK or a crash reporter.
-
-Firebase Analytics is optional and off by default. A build without `google-services.json` does not link the Firebase SDK, so that build collects no analytics. When the file is present, collection stays off until the person accepts the in-app consent prompt. The default is denied. This app logs only `sign_up` (account created) and `purchase` (a credit purchase). It does not log screen views, and advertising-id collection is turned off. After consent, Firebase may also send its automatic session events (such as `session_start`) while collection is on. Android does not sell credits in this version, so a purchase event is not sent until Play Billing exists. Change the choice later under Settings. Declining or dismissing the prompt keeps analytics off.
+Use this when filling in the Play Data safety form. The Android app does not ship an ads SDK or a crash reporter. The shipped app also ships no analytics SDK and collects no analytics. The native Firebase modules are linked only when `google-services.json` is present, and that file is not in the release build.
 
 Collected and sent to the PitchCrafter API over HTTPS:
 
@@ -65,8 +63,7 @@ Collected and sent to the PitchCrafter API over HTTPS:
 
 Stored only on the device:
 
-- UI language (`en` or `tr`) in AsyncStorage.
-- Analytics consent (`granted` or `denied`) in AsyncStorage. An unset choice is treated as denied.
+- UI language (`en` or `tr`) in AsyncStorage. The shipped app does not store an analytics consent choice, because it does not include an analytics SDK.
 
 Not collected by this Android app:
 
@@ -81,7 +78,13 @@ That page explains deletion, lets a signed-in person confirm and delete, and lis
 
 The only Android permission the app keeps is `android.permission.INTERNET`. Storage, vibrate, and system-alert-window permissions that the Expo template adds are blocked in `app.json`.
 
-## Firebase Analytics
+## If analytics is enabled in a future version
+
+The current release does not include Firebase. The notes in this section apply only if a later build is configured with analytics.
+
+Firebase Analytics would be optional and off by default. A build without `google-services.json` does not link the Firebase SDK, so that build collects no analytics. When the file is present, collection stays off until the person accepts the in-app consent prompt. The default is denied. That build would log only `sign_up` (account created) and `purchase` (a credit purchase). It would not log screen views, and advertising-id collection stays turned off. After consent, Firebase may also send its automatic session events (such as `session_start`) while collection is on. Android does not sell credits in this version, so a purchase event is not sent until Play Billing exists. The person could change the choice later under Settings. Declining or dismissing the prompt keeps analytics off.
+
+That build would store analytics consent (`granted` or `denied`) in AsyncStorage. An unset choice is treated as denied.
 
 Analytics stays disabled unless both of these are true: the person has accepted the consent prompt, and this build included a Firebase Android config.
 

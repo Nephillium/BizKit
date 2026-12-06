@@ -14,6 +14,7 @@ import {
 import ContinueWithGoogleButton from '../components/ContinueWithGoogleButton';
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
+import { newPasswordLengthError } from '../lib/passwordPolicy';
 import { theme } from '../lib/theme';
 
 interface Props {
@@ -43,8 +44,9 @@ export default function RegisterScreen({ onNavigateToLogin }: Props) {
       return;
     }
 
-    if (password.length < 6) {
-      Alert.alert('Error', 'Password must be at least 6 characters');
+    const passwordError = newPasswordLengthError(password);
+    if (passwordError) {
+      Alert.alert('Error', passwordError);
       return;
     }
 

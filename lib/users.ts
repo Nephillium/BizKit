@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import { query, queryOne, pool } from './db';
 import { publicSignupBlockReason, roleAfterAuthentication, superUserEmail } from './superUserPolicy';
 import { demoSeedConfig, demoSeedRefusal } from './demoSeedPolicy';
+import { MIN_PASSWORD_LENGTH } from './passwordPolicy';
 import { recordSignIn } from './signInTracking';
 
 export { isUserSuperUser, publicSignupBlockReason, roleAfterAuthentication } from './superUserPolicy';
@@ -59,7 +60,6 @@ export function signupCredits(): number {
   return parsed;
 }
 const SALT_ROUNDS = 10;
-const MIN_PASSWORD_LENGTH = 10;
 
 async function hashPassword(password: string): Promise<string> {
   return bcrypt.hash(password, SALT_ROUNDS);

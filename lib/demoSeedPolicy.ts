@@ -1,3 +1,5 @@
+import { MIN_PASSWORD_LENGTH } from './passwordPolicy';
+
 export const DEFAULT_DEMO_EMAIL = 'demo@pitchcrafter.local';
 export const DEFAULT_DEMO_PASSWORD = 'demo-only-password';
 export const DEFAULT_DEMO_CREDITS = 25;
@@ -38,8 +40,8 @@ export function demoSeedRefusal(): string | null {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return 'DEMO_USER_EMAIL must be an email address';
   }
-  if (password.length < 10) {
-    return 'DEMO_USER_PASSWORD must be at least 10 characters';
+  if (password.length < MIN_PASSWORD_LENGTH) {
+    return `DEMO_USER_PASSWORD must be at least ${MIN_PASSWORD_LENGTH} characters`;
   }
   if (!Number.isInteger(credits) || credits < 1 || credits > 100) {
     return 'DEMO_USER_CREDITS must be an integer from 1 to 100';
