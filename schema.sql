@@ -27,6 +27,17 @@ CREATE TABLE IF NOT EXISTS credit_transactions (
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- Idempotent tester grants. UNIQUE (user_id, grant_key) so the same key
+-- cannot add credits twice. Inserts use ON CONFLICT DO NOTHING.
+CREATE TABLE IF NOT EXISTS credit_grants (
+  id SERIAL PRIMARY KEY,
+  user_id VARCHAR NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  grant_key TEXT NOT NULL,
+  amount INTEGER NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (user_id, grant_key)
+);
+
 -- One anonymous free generation per client address. The address is stored as a keyed hash, not in clear text.
 CREATE TABLE IF NOT EXISTS anonymous_generations (
   subject_hash TEXT PRIMARY KEY,

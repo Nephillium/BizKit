@@ -15,10 +15,10 @@ export type RetentionGuard = {
 
 /**
  * Delete one account and the data stored for it.
- * Generations, credit balance, credit history, the Google sign-in link,
- * and any pending mobile sign-in code go away with the user row. Auth is a
- * stateless JWT, so there is no session
- * table to delete; the route clears the cookie after this commits. Payment
+ * Generations, credit balance, credit history, credit grants, the Google
+ * sign-in link, and any pending mobile sign-in code go away with the user
+ * row. Auth is a stateless JWT, so there is no session table to delete; the
+ * route clears the cookie after this commits. Payment
  * records that Stripe already holds are not stored in this database and are
  * not deleted here.
  *
@@ -54,6 +54,12 @@ export async function deleteUserAccountDetail(
 
     const generations = await client.query('DELETE FROM generations WHERE user_id = $1', [userId]);
     const credits = await client.query('DELETE FROM credit_transactions WHERE user_id = $1', [userId]);
+    const grantTable = await client.query<{ rel: string | null }>(
+      `SELECT to_regclass('public.credit_grants') AS rel`,
+    );
+    if (grantTable.rows[0]?.rel) {
+      await client.query('DELETE FROM credit_grants WHERE user_id = $1', [userId]);
+    }
     const googleTable = await client.query<{ rel: string | null }>(
       `SELECT to_regclass('public.google_accounts') AS rel`,
     );
